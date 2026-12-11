@@ -738,6 +738,63 @@ public class GpuBigFloatLinqAndVectorTests : IDisposable
         Assert.Throws<ArgumentException>(() => new GpuBigFloatArray(significands, exponents, signs));
     }
 
+    // A zero divisor is an error, as the documentation of SelectDivide and ZipDivide states, never a quotient of 0.
+    // mutant: the host check of the scalar removed ([0, 0]); the kernel no longer records a zero element ([3, 0])
+    [Fact]
+    [Category(TestCategory.Unit)]
+    [Scenario(TestScenario.SadPath)]
+    public void GpuBigFloatArray_Divide_ZeroDivisor_ThrowsDivideByZeroException()
+    {
+        using var dividends = new GpuBigFloatArray(_context, 2, 4);
+        using var divisors = new GpuBigFloatArray(_context, 2, 4);
+        using var three = CreateFloat(3);
+        using var five = CreateFloat(5);
+        using var one = CreateFloat(1);
+        using var zero = CreateFloat(0);
+        dividends.SetElement(0, three);
+        dividends.SetElement(1, five);
+        divisors.SetElement(0, one);
+        divisors.SetElement(1, zero);
+
+        using var byScalar = dividends.AsVectorizedEnumerable().SelectDivide(zero);
+        using var byVector = dividends.AsVectorizedEnumerable().ZipDivide(divisors.AsVectorizedEnumerable());
+
+        Assert.Throws<DivideByZeroException>(() => byScalar.Evaluate(_context));
+        Assert.Throws<DivideByZeroException>(() => byVector.Evaluate(_context));
+    }
+
+    // 600-word significands, past the 512 words of the division kernel's shared buffers: the quotient keeps the top
+    // word instead of dividing the low 512 words.
+    // mutant: evalWords clamped to DivModSharedWords again
+    [Fact]
+    [Category(TestCategory.Unit)]
+    [Scenario(TestScenario.Boundary)]
+    public void GpuBigFloatArray_Divide_SignificandsWiderThanTheSharedBuffers_UseEveryWord()
+    {
+        const int words = 600;
+        var dividendWords = new uint[words];
+        dividendWords[0] = 3;
+        dividendWords[words - 1] = 1;
+        var oneWords = new uint[words];
+        oneWords[0] = 1;
+        using var dividend = new GpuBigFloat(new GpuBigUInt(_context, dividendWords), 0, false);
+        using var one = new GpuBigFloat(new GpuBigUInt(_context, oneWords), 0, false);
+        using var array = new GpuBigFloatArray(_context, 2, words);
+        array.SetElement(0, dividend);
+        array.SetElement(1, dividend);
+
+        using var byScalar = array.AsVectorizedEnumerable().SelectDivide(one);
+        using var byItself = array.AsVectorizedEnumerable().ZipDivide(array.AsVectorizedEnumerable());
+        var quotients = byScalar.Evaluate(_context);
+        var ones = byItself.Evaluate(_context);
+
+        var expected = FromWords(dividendWords);
+        AssertElement(quotients.GetElement(0), expected, 1, "SelectDivide element 0");
+        AssertElement(quotients.GetElement(1), expected, 1, "SelectDivide element 1");
+        AssertElement(ones.GetElement(0), 1, 1, "ZipDivide element 0");
+        AssertElement(ones.GetElement(1), 1, 1, "ZipDivide element 1");
+    }
+
     // SetElement replaces the whole element: a shorter value leaves no stale upper words, and it never writes
     // past the element into its neighbour.
     [Fact]
