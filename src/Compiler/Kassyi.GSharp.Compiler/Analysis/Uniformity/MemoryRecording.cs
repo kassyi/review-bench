@@ -25,6 +25,7 @@ internal static class MemoryRecording
                  IInstanceReferenceOperation))
         {
             references.AddUnknownTarget(refLocal);
+            values.DefineUnfollowed();
         }
     }
 
@@ -208,7 +209,8 @@ internal static class MemoryRecording
             var name = StructAbiMembers.TryGetBackingFieldProperty(field, out var property)
                 ? property
                 : (ISymbol)field;
-            targets.Add(new MemoryCallTarget(MemoryCallTargetKind.Field, null, values.MemoryOf(name)));
+            targets.Add(new MemoryCallTarget(MemoryCallTargetKind.Field, null, values.MemoryOf(name),
+                Field: name.OriginalDefinition));
         }
         else if (field.Type is INamedTypeSymbol { IsValueType: true, IsRefLikeType: false } nested)
         {

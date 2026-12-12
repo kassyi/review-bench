@@ -75,6 +75,12 @@ internal sealed class MemoryUniformity(UniformityRecorder recorder)
     /// </summary>
     public void AddWrite(IOperation target, int node)
     {
+        // pair.First = pair.Second: the field now refers to memory that a caller reaches by another field
+        if (GetName(target) is (IFieldSymbol or IPropertySymbol) and var member)
+        {
+            _values.Reassign(member);
+        }
+
         target = ContainingLocation(target);
         if (target is ITupleOperation tuple)
         {
@@ -113,6 +119,7 @@ internal sealed class MemoryUniformity(UniformityRecorder recorder)
         }
 
         _callTargets[invocation] = MemoryRecording.CollectCallTargets(_values, invocation);
+        _values.DefineUnfollowed();
         AddEvent(node, new UniformityEvent(UniformityEventKind.MemoryCall, invocation, null, null));
     }
 
@@ -153,10 +160,12 @@ internal sealed class MemoryUniformity(UniformityRecorder recorder)
     /// A read of a location (an element, a ref local, the result of a device function that returns by reference): how
     /// far the memory it reaches may differ since it was last written.
     /// </summary>
-    // Shared memory belongs to one block, so its elements are never more than block-uniform
+    // Shared memory belongs to one block, so its elements are never more than block-uniform. A write the analysis does
+    // not follow may reach any memory, also one that nothing in this method writes and so has no value of its own (an
+    // input only read), so every read also reads the unfollowed memory
     public ThreadVariance Read(IOperation location, ThreadVariance[] current)
     {
-        var variance = ThreadVariance.Uniform;
+        var variance = _values.Unfollowed >= 0 ? current[_values.Unfollowed] : ThreadVariance.Uniform;
         foreach (var memory in MemoryResolver.Resolve(_values, _references, location))
         {
             variance |= _values.IsShared(memory) ? current[memory] | ThreadVariance.Grid : current[memory];
@@ -166,12 +175,14 @@ internal sealed class MemoryUniformity(UniformityRecorder recorder)
     }
 
     /// <summary>
-    /// How far the memory of each parameter of <paramref name="method"/>, and of the fields, may differ where it
-    /// returns, and the barrier that every path to its return passes, from the state <paramref name="exit"/> at its
-    /// exit.
+    /// How far the memory of each parameter of <paramref name="method"/>, and of each field it names, may differ where
+    /// it returns, and the barrier that every path to its return passes, from the state <paramref name="exit"/> at its
+    /// exit (<see cref="MemoryValues.Summarize"/>).
     /// </summary>
-    public (ImmutableArray<ThreadVariance> Parameters, ThreadVariance Fields, ThreadVariance BarrierOnEveryPath)
-        Summarize(IMethodSymbol method, ThreadVariance[] exit) => _values.Summarize(method, exit);
+    public (ImmutableArray<ThreadVariance> Parameters, ImmutableArray<FieldVariance> Fields, ThreadVariance OtherFields,
+        ThreadVariance Unfollowed, ThreadVariance BarrierOnEveryPath) Summarize(IMethodSymbol method,
+        ThreadVariance[] exit) =>
+        _values.Summarize(method, exit);
 
     private MemoryCallEffect GetCallEffect(IInvocationOperation invocation,
         UniformityValueReader reader, Compilation compilation)

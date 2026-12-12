@@ -48,7 +48,7 @@ A memory is named by the variable it is reached through, and each memory is a va
 
 Aliases also track their underlying memory: an array, span, or `SharedMemory<T>` local assigned another memory (`int[] alias = buffer;`, or both branches of `flag ? a : b`), a CFG flow capture (the array in `a[i] = c ? x : y`), and a `ref` local bound to an element (`ref int first = ref buffer[0];`).
 
-Reads and writes through these aliases reach every memory they may refer to. A `ref` local bound to an untracked location (such as a pointer) may reach any memory. Stack arrays created locally belong to one thread and are not shared memory.
+Reads and writes through these aliases reach every memory they may refer to. A `ref` local bound to an untracked location (such as a pointer), and the result of a device function that returns by reference and takes a pointer, may reach any memory. Such a write writes one more memory of the function, which every read also reads, so it reaches an array the function only reads as well. Stack arrays created locally belong to one thread and are not shared memory.
 
 ### What writes and what lowers
 
@@ -64,7 +64,7 @@ A read takes the variance of the memory; a `SharedMemory<T>` read is never below
 
 A device function with a body is analyzed for its caller, and its summary (`CalleeVariance`) records two things.
 
-The first is the memory at exit. For each parameter, the summary holds the variance of its memory where the function returns, after its own barriers (`MemoryAtExit`). It holds the same for the memory of the fields of its struct parameters (`FieldMemoryAtExit`).
+The first is the memory at exit. For each parameter, the summary holds the variance of its memory where the function returns, after its own barriers (`MemoryAtExit`). It holds the same for each field that the function names or passes on to its own calls, keyed by the declared field (the property of a backing field whose getter returns that field) so that every construction of a generic struct shares it (`FieldMemoryAtExit`). Any other field gets `OtherFieldMemoryAtExit`, which is `Uniform` unless the function, or a function it calls, writes through a location the analysis does not follow, or writes an array through a property whose getter computes it (also one with a backing field whose getter returns another field), or writes through a field it assigns (`pair.First = pair.Second;`), whose array may be the one of another field.
 
 The second is the barrier that every path to its return passes (`BarrierOnEveryPath`). This is a must value that starts at `Block` and that only barriers lower. So a function that some threads leave early (a `return` before its barrier) does not count as synchronizing.
 
@@ -76,6 +76,9 @@ static void WriteThenWait(Span<int> s) { s[ThreadIndex.X] = 1; Gpu.SyncThreads()
 
 [GpuDeviceFunction]
 static void WaitThenWrite(Span<int> s) { Gpu.SyncThreads(); s[ThreadIndex.X] = 1; } // s at exit: Block
+
+[GpuDeviceFunction]
+static void FillFirst(Pair p) { p.First[ThreadIndex.X] = 1; Gpu.SyncThreads(); } // p.First: Grid, p.Second: as it was
 ```
 
 Any other call that may write memory (`DeviceFunctionEffects`) leaves what it reaches written. An intrinsic with a `ref` argument (an atomic) writes that element.

@@ -10,7 +10,21 @@ namespace Kassyi.GSharp.Compiler.Analysis;
 /// For each parameter by ordinal, how far the memory it reaches may differ where the function returns, after its own
 /// barriers (C9); default when the function was not analyzed (a recursive call).
 /// </param>
-/// <param name="FieldMemoryAtExit">The same for the memory that the fields of its struct parameters reach.</param>
+/// <param name="FieldMemoryAtExit">
+/// The same for the memory of each field that it names or passes on to its own calls, keyed by the field a caller's
+/// struct argument reaches it by (the declared field, or the property of a backing field), with only the ones that are
+/// not <see cref="ThreadVariance.Uniform"/>: a field of a struct argument that it never writes keeps its variance at
+/// the call.
+/// </param>
+/// <param name="OtherFieldMemoryAtExit">
+/// The same for every other field: what a write the analysis does not follow left (a <c>ref</c> local bound to a
+/// location it does not follow, also in a callee), and the memory of a property without a backing field (a caller
+/// reaches that array by the field behind it); <see cref="ThreadVariance.Uniform"/> when there is neither.
+/// </param>
+/// <param name="UnfollowedMemoryAtExit">
+/// What a write the analysis does not follow left where it returns, in it or in a callee: such a write may reach any
+/// memory of the caller; <see cref="ThreadVariance.Uniform"/> when there is none.
+/// </param>
 /// <param name="BarrierOnEveryPath">
 /// The barrier that every path to its return passes: <see cref="ThreadVariance.Uniform"/> a grid barrier,
 /// <see cref="ThreadVariance.Grid"/> a block barrier, <see cref="ThreadVariance.Block"/> none.
@@ -24,6 +38,8 @@ internal readonly record struct CalleeVariance(
     ThreadVariance ByReference,
     BarrierDivergence Barrier,
     ImmutableArray<ThreadVariance> MemoryAtExit,
-    ThreadVariance FieldMemoryAtExit,
+    ImmutableArray<FieldVariance> FieldMemoryAtExit,
+    ThreadVariance OtherFieldMemoryAtExit,
+    ThreadVariance UnfollowedMemoryAtExit,
     ThreadVariance BarrierOnEveryPath,
     ThreadVariance This = ThreadVariance.Uniform);
